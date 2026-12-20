@@ -1,3 +1,4 @@
+import 'package:windows_phone_simulator/apps/people/people.dart';
 import 'package:flutter/material.dart';
 import 'package:metro_ui/app.dart';
 import 'package:windows_phone_simulator/apps/livetiledemo/livephotodemo.dart';
@@ -21,6 +22,7 @@ void main() {
   DemoPage.register();
   AboutPage.register();
   PhoneApp.register();
+  PeopleApp.register();
   ThemeDemoPage.register();
   SettingsPage.register();
   CustomTileDemoApp.register();

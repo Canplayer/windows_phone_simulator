@@ -19,6 +19,7 @@ import 'package:windows_phone_simulator/app_registry.dart';
 import 'package:windows_phone_simulator/start_menu.dart';
 
 import '../sample_count_tile.dart';
+import '../people/people.dart';
 import 'call_progress.dart';
 import 'call_settings_page.dart';
 import 'keypad_page.dart';
@@ -278,7 +279,17 @@ class _PhoneAppState extends State<PhoneApp> {
                 buttons: [
                   _historyCommand('voicemail', widget.onVoicemail),
                   _historyCommand('keypad', _openDialer),
-                  _historyCommand('people', widget.onOpenPeople),
+                  _historyCommand(
+                    'people',
+                    widget.onOpenPeople ??
+                        () => metroPagePush(
+                          context,
+                          MetroPageRoute<void>(
+                            builder: (_) => const PeopleApp(),
+                          ),
+                          scaffoldKey: _scaffoldKey,
+                        ),
+                  ),
                   _historyCommand('search', _showSearch),
                 ],
                 menuItems: [
