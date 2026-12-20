@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:metro_ui/uix_metrics.dart';
 
 /// 具有全局 3D 摄像机视角的透明度组件。
 /// 无论嵌套多深、滚动到哪里，其内部 3D 变换的消失点永远锁定在屏幕正中心。
@@ -17,7 +18,7 @@ class GlobalPerspective extends SingleChildRenderObjectWidget {
   const GlobalPerspective({
     super.key,
     this.enabled = true,
-    this.perspectiveDepth = 0.000795,
+    this.perspectiveDepth = uixPerspective,
     required super.child,
   });
 

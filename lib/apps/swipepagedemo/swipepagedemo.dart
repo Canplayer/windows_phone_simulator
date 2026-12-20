@@ -19,40 +19,24 @@ class SwipePageDemoApp extends StatefulWidget {
 
   /// 注册到开始菜单
   static void register() {
-    AppRegistry().register(App(
-      id: 'com.demo.swipepage',
-      name: 'Swipe Page',
-      themeColor: Colors.teal,
-      icon: const Icon(Icons.swipe),
-      page: const SwipePageDemoApp(),
-      smallTile: const LiveTile(
-        size: LiveTileSize.small,
-        flipStyle: FlipStyle.elastic,
-        children: [
-          MetroAppTile(
-            icon: Icon(Icons.swipe, color: Colors.white, size: 26),
-          ),
-        ],
-      ),
-      mediumTile: const LiveTile(
-        size: LiveTileSize.medium,
-        flipStyle: FlipStyle.elastic,
-        name: Text('Swipe Page'),
-        children: [
-          MetroAppTile(
-            icon: Icon(Icons.swipe, color: Colors.white, size: 60),
+    AppRegistry().register(
+      App(
+        id: 'com.demo.swipepage',
+        name: 'Swipe Page',
+        themeColor: Colors.teal,
+        icon: const Icon(Icons.swipe),
+        page: const SwipePageDemoApp(),
+        tile: const LiveTile.flip(
+          front: LiveTile.iconic(
+            title: 'Swipe Page',
+            icon: Icon(Icons.swipe),
             count: 3,
           ),
-          Padding(
-            padding: EdgeInsets.all(10),
-            child: Text(
-              '左右滑动无限翻页 Demo',
-              style: TextStyle(fontSize: 16),
-            ),
-          ),
-        ],
+          backTitle: 'Swipe Page',
+          backContent: '左右滑动无限翻页 Demo',
+        ),
       ),
-    ));
+    );
   }
 
   @override
@@ -87,7 +71,6 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
     setState(() => _distance = progress);
   }
 
-
   @override
   Widget build(BuildContext context) {
     return MetroPageScaffold(
@@ -95,10 +78,7 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
         titleGap: 0,
         title: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text('Swipe Page Demo'),
-            Text('当前页 $_page'),
-          ],
+          children: [const Text('Swipe Page Demo'), Text('当前页 $_page')],
         ),
       ),
       body: Column(
@@ -115,10 +95,7 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _StatusChip(label: '当前页', value: '$_page'),
-                _StatusChip(
-                  label: '滑动距离',
-                  value: _distance.toStringAsFixed(2),
-                ),
+                _StatusChip(label: '滑动距离', value: _distance.toStringAsFixed(2)),
                 _StatusChip(label: '上次换页', value: _lastSwap),
               ],
             ),
@@ -129,12 +106,7 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
             child: Pivot(
               items: [
                 for (var i = 0; i < _pageTitles.length; i++)
-                  PivotItem(
-                    title: Text(
-                      _pageTitles[i],
-                    ),
-                    page: _buildPage(i),
-                  ),
+                  PivotItem(title: Text(_pageTitles[i]), page: _buildPage(i)),
               ],
               // 不覆盖时长/阈值：沿用 Pivot 源码值
               // （500 ms PivotMove(Log 150)、33% 一页宽、快滑判向）。
@@ -149,7 +121,13 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
   }
 
   /// 页面标题（与 5 种渐变配色一一对应）。
-  static const _pageTitles = ['applications', 'system', 'orange', 'zise', 'Red'];
+  static const _pageTitles = [
+    'applications',
+    'system',
+    'orange',
+    'zise',
+    'Red',
+  ];
 
   /// 页面内容：5 个渐变卡片，index 0~4，取模循环。
   Widget _buildPage(int index) {
@@ -180,14 +158,10 @@ class _SwipePageDemoAppState extends State<SwipePageDemoApp> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             // 大页码（1 起，更直观）
-            Text(
-              '${index + 1}',
-            ),
+            Text('${index + 1}'),
             const SizedBox(height: 12),
             // 颜色名
-            Text(
-              _pageTitles[index % _pageTitles.length],
-            ),
+            Text(_pageTitles[index % _pageTitles.length]),
             const SizedBox(height: 6),
             Text(
               '左右滑动无限翻页',
@@ -216,10 +190,7 @@ class _StatusChip extends StatelessWidget {
           style: const TextStyle(fontSize: 12, color: Colors.white54),
         ),
         const SizedBox(height: 4),
-        Text(
-          value,
-
-        ),
+        Text(value),
       ],
     );
   }

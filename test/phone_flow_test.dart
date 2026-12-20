@@ -61,11 +61,7 @@ void main() {
     await start(
       tester,
       home: const Center(
-        child: LiveTile(
-          size: LiveTileSize.medium,
-          name: Text('Phone'),
-          children: [SizedBox.shrink()],
-        ),
+        child: LiveTile.iconic(title: 'Phone', icon: SizedBox.shrink()),
       ),
     );
     expect(

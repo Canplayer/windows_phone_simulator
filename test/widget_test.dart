@@ -22,7 +22,11 @@ void main() {
       AppRegistry().apps.singleWhere((app) => app.name == 'Theme demo').page,
       isA<ThemeDemoPage>(),
     );
-    await tester.tap(find.byType(PhoneLiveTile));
+    await tester.tap(
+      find.byWidget(
+        AppRegistry().apps.singleWhere((a) => a.id == 'com.ms.phone').tile,
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(PhoneApp), findsOneWidget);
     expect(find.text('history'), findsOneWidget);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:metro_ui/page_scaffold.dart';
+
 import 'package:windows_phone_simulator/app_registry.dart';
 import 'package:windows_phone_simulator/start_menu.dart';
 import 'package:metro_ui/widgets/button.dart';
@@ -26,29 +27,14 @@ class DemoPage extends StatefulWidget {
         themeColor: Colors.purple,
         icon: const Icon(Icons.explore),
         page: const DemoPage(),
-        smallTile: const LiveTile(
-          size: LiveTileSize.small,
-          flipStyle: FlipStyle.elastic,
-          children: [
-            MetroAppTile(
-              icon: Icon(Icons.explore, color: Colors.white, size: 24),
-            ),
-          ],
-        ),
-        mediumTile: const LiveTile(
-          size: LiveTileSize.medium,
-          flipStyle: FlipStyle.elastic,
-          name: Text('Demo'),
-          children: [
-            MetroAppTile(icon: Icon(Icons.explore, size: 70), count: 2),
-            Padding(
-              padding: EdgeInsets.all(10),
-              child: Text(
-                '一个通过注册中心自注册的 Demo 页面',
-                style: TextStyle(fontSize: 18),
-              ),
-            ),
-          ],
+        tile: const LiveTile.flip(
+          front: LiveTile.iconic(
+            title: 'Demo',
+            icon: Icon(Icons.explore),
+            count: 2,
+          ),
+          backTitle: 'Demo',
+          backContent: '一个通过注册中心自注册的 Demo 页面',
         ),
       ),
     );
@@ -93,6 +79,21 @@ class _DemoPageState extends State<DemoPage> {
                     isActive: true,
                     size: 20,
                     foreground: Colors.white70,
+                  ),
+                  const SizedBox(height: 28),
+                  MessageFlipTile(
+                    front: LiveTile.iconic(
+                      icon: Image.asset(
+                        '$startAssets/camera_small.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    title: 'Photo',
+                    message: 'Preview the photo on the back of this tile.',
+                    photo: Image.asset(
+                      'images/backgrounds/demo_background.png',
+                      fit: BoxFit.cover,
+                    ),
                   ),
                   const SizedBox(height: 28),
                   SizedBox(

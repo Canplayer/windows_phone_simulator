@@ -10,7 +10,9 @@ import 'package:windows_phone_simulator/launcher.dart';
 
 /// 艺术化文字展示页面
 class Splashscreen extends StatefulWidget {
-  const Splashscreen({super.key});
+  const Splashscreen({super.key, this.startMenuColumns = 4});
+
+  final int startMenuColumns;
 
   @override
   State<Splashscreen> createState() => _SplashscreenState();
@@ -61,10 +63,6 @@ class _SplashscreenState extends State<Splashscreen>
       CurvedAnimation(parent: _text2Controller, curve: MetroCurves.forwardIn),
     );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startAnimations();
-    });
-
     //倒计时2秒后跳转到launcher
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startAnimations();
@@ -78,13 +76,21 @@ class _SplashscreenState extends State<Splashscreen>
     });
   }
 
+  @override
+  void dispose() {
+    _logoController.dispose();
+    _text1Controller.dispose();
+    _text2Controller.dispose();
+    super.dispose();
+  }
+
   void jumpToLauncher() {
     metroPagePushAndRemoveUntil(
       context,
       scaffoldKey: _scaffoldKey,
       MetroPageRoute(
         builder: (context) {
-          return const LauncherPage();
+          return LauncherPage(startMenuColumns: widget.startMenuColumns);
         },
       ),
     );

@@ -1,233 +1,245 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_svg/svg.dart';
+import 'package:flutter/widgets.dart';
+import 'package:metro_ui/metro_theme_extensions.dart';
 import 'package:metro_ui/page_scaffold.dart';
+import 'package:metro_ui/uix_metrics.dart';
+import 'package:metro_ui/widgets/list_picker.dart';
 import 'package:metro_ui/widgets/page_header.dart';
-import 'package:windows_phone_simulator/app_registry.dart';
-import 'package:windows_phone_simulator/start_menu.dart';
 
-/// 自驱动的 Phone 磁贴：不关心外界的创建/销毁，
-/// 挂载后即按时间轴自由切换磁贴内容（文字、图片、动画、组合……），
-/// 卸载时自动停止。内容更新完全由 [ValueListenableBuilder] 驱动，不受任何限制。
-class CustomTileDemo extends StatefulWidget {
-  final LiveTileSize size;
-  final Widget? name;
-  final double iconHeight;
+import '../../app_registry.dart';
+import '../../simulator_settings.dart';
+import '../../start_menu.dart';
 
-  const CustomTileDemo({
-    super.key,
-    required this.size,
-    this.name,
-    this.iconHeight = 72,
-  });
+final _photos = List.generate(
+  9,
+  (i) => AssetImage('$startAssets/sample_photo_tile_0$i.jpg'),
+  growable: false,
+);
 
-  @override
-  State<CustomTileDemo> createState() => _CustomTileDemoState();
-}
+/// Each sample is an independent pinnable application. Only its data is
+/// shared between the page preview and the pinned tile.
+enum TileExample {
+  iconic(
+    'email',
+    'mail',
+    'Icon and count move together. Wide adds message text.',
+  ),
+  flip('camera', 'camera', 'A photo and corner badge flip to a text update.'),
+  cycle(
+    'photos',
+    'photos',
+    'Nine WP8 sample photos scroll in sequence. Small uses a static image.',
+  ),
+  mixed(
+    'maps',
+    'maps',
+    'A simulator extension combining an Iconic front with a Flip back.',
+  ),
+  custom(
+    'people',
+    'mosaic',
+    'An example of a free-form Flutter widget. The app supplies every cell.',
+  );
 
-class _CustomTileDemoState extends State<CustomTileDemo> {
-  /// 磁贴内容：可以是任意 Widget（文字、图片、动画、组合……）
-  /// 任何地方改动 `.value`，磁贴立即重建显示新内容。
-  late final ValueNotifier<Widget> _content;
+  const TileExample(this.asset, this.label, this.description);
+  final String asset, label, description;
+  bool get hasCount => this == iconic || this == flip || this == mixed;
+  bool get flips => this == flip || this == mixed || this == custom;
 
-  @override
-  void initState() {
-    super.initState();
-    _content = ValueNotifier<Widget>(CustomTileDemoApp.appIcon(widget.iconHeight));
-    _playContentSequence();
-  }
-
-  /// 演示时间轴（循环播放）：等 2s → 文字 →(0.5s)→ 图片 →(0.5s)→ 动画 →(等 1s)→ 组合 →(等 2s)→ 还原，然后从头循环。
-  /// 每步之后检查 mounted，组件卸载时循环自动结束。
-  Future<void> _playContentSequence() async {
-    while (mounted) {
-      // 等 2 秒才开始变化
-      await Future<void>.delayed(const Duration(seconds: 2));
-      if (!mounted) return;
-      _content.value = const Center(
-        child: Text(
-          'NEW!',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 40,
-            fontWeight: FontWeight.bold,
-          ),
+  static void registerAll() {
+    for (final example in values) {
+      final options = ValueNotifier((
+        count: example == flip ? 3 : 12,
+        style: FlipStyle.smooth,
+      ));
+      final face = ValueListenableBuilder(
+        valueListenable: options,
+        builder: (context, value, _) => example.build(value.count, value.style),
+      );
+      final name = 'Tiles · ${example.name}';
+      late final App app;
+      app = App(
+        id: example == cycle
+            ? 'com.canplayer.livephotodemo'
+            : 'com.canplayer.tiles.${example.name}',
+        name: name,
+        icon: Image.asset(
+          '$startAssets/app_${example.asset}.png',
+          fit: BoxFit.contain,
         ),
+        page: Builder(
+          builder: (_) =>
+              _ExamplePage(example: example, app: app, options: options),
+        ),
+        tile: face,
+        supportsWide: true,
       );
-
-      // 0.5s 后：换成图片（SVG 图标）
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (!mounted) return;
-      _content.value = CustomTileDemoApp.appIcon(widget.iconHeight);
-
-      // 0.5s 后：换成动画（自转图标）
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (!mounted) return;
-      _content.value = const _SpinningIcon();
-
-      // 等 1s：换成组合内容（图标 + 文字）
-      await Future<void>.delayed(const Duration(seconds: 1));
-      if (!mounted) return;
-      _content.value = Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CustomTileDemoApp.appIcon(widget.iconHeight * 0.7),
-          const SizedBox(height: 8),
-          const Text(
-            'Phone',
-            style: TextStyle(color: Colors.white, fontSize: 20),
-          ),
-        ],
-      );
-
-      // 再等 2s：还原为静态图标，然后进入下一轮循环
-      await Future<void>.delayed(const Duration(seconds: 2));
-      if (!mounted) return;
-      _content.value = CustomTileDemoApp.appIcon(widget.iconHeight);
+      AppRegistry().register(app);
     }
   }
 
-  @override
-  void dispose() {
-    _content.dispose();
-    super.dispose();
-  }
+  LiveTile build(int count, FlipStyle style) => switch (this) {
+    iconic => LiveTile.iconic(
+      icon: Image.asset('$startAssets/email.png', fit: BoxFit.contain),
+      smallIcon: Image.asset(
+        '$startAssets/email_small.png',
+        fit: BoxFit.contain,
+      ),
+      count: count,
+      title: label,
+      wideContent: const ['Alex', 'Weekend plans', 'See you at noon.'],
+    ),
+    flip => LiveTile.flip(
+      title: label,
+      count: count,
+      flipStyle: style,
+      backgroundImage: _photos[1],
+      wideBackgroundImage: _photos[2],
+      smallBackgroundImage: _photos[6],
+      backTitle: label,
+      backContent: 'New pictures in your camera roll',
+    ),
+    cycle => LiveTile.cycle(
+      title: label,
+      images: _photos,
+      smallBackgroundImage: const AssetImage('$startAssets/photos_small.png'),
+    ),
+    mixed => LiveTile.flip(
+      flipStyle: style,
+      front: LiveTile.iconic(
+        title: label,
+        count: count,
+        icon: Image.asset('$startAssets/maps.png', fit: BoxFit.contain),
+        smallIcon: Image.asset(
+          '$startAssets/maps_small.png',
+          fit: BoxFit.contain,
+        ),
+      ),
+      backTitle: label,
+      backContent: 'New places saved to favorites',
+    ),
+    custom => LiveTile.custom(
+      flipStyle: style,
+      children: const [_PhotoGrid(0), _PhotoGrid(4)],
+    ),
+  };
+}
 
+class _PhotoGrid extends StatelessWidget {
+  const _PhotoGrid(this.start);
+  final int start;
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Widget>(
-      valueListenable: _content,
-      builder: (context, content, _) {
-        return LiveTile(
-          size: widget.size,
-          flipStyle: FlipStyle.elastic,
-          name: widget.name,
-          children: [
-            MetroAppTile(icon: content),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// 演示用：一个自转的图标动画 Widget
-class _SpinningIcon extends StatefulWidget {
-  const _SpinningIcon();
-
-  @override
-  State<_SpinningIcon> createState() => _SpinningIconState();
-}
-
-class _SpinningIconState extends State<_SpinningIcon>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RotationTransition(
-      turns: _controller,
-      child: CustomTileDemoApp.appIcon(64),
-    );
-  }
-}
-
-class CustomTileDemoApp extends StatefulWidget {
-  const CustomTileDemoApp({super.key});
-
-  // ─── 图标模板 ─────────────────────────────────
-  // 以“高度”为基准等比缩放：传目标高度即可，宽度按 SVG 宽高比自动计算。
-  // 不要包 FittedBox —— LiveTile 外层已有画布 FittedBox 做等比缩放，
-  // 嵌套 FittedBox 在紧约束下会退化失效（上一轮已验证）。
-  static Widget appIcon(double height) {
-    return SvgPicture.asset(
-      'images/icons/phone_icon.svg',
-      height: height,
-      fit: BoxFit.contain, // 保持宽高比，等价于“以高度缩放”
-      colorFilter: const ColorFilter.mode(
-        Colors.white,
-        BlendMode.srcIn,
-      ),
-    );
-  }
-
-  static void register() {
-    AppRegistry().register(App(
-      id: 'com.canplayer.livephotodemo',
-      name: 'Live Photo Demo',
-      //themeColor: Colors.purple,
-      icon: appIcon(32), // 应用列表图标
-      page: const CustomTileDemoApp(),
-      smallTile: const CustomTileDemo(
-        size: LiveTileSize.small,
-        iconHeight: 36, // 小磁贴：画布 79.5px，占比约 45%
-      ),
-      mediumTile: const CustomTileDemo(
-        size: LiveTileSize.medium,
-        name:  Text('Live Photo Demo'),
-        iconHeight: 72, // 中磁贴：画布 168px，占比约 43%
-      ),
-    ));
-  }
-
-  @override
-  State<CustomTileDemoApp> createState() => _CustomTileDemoAppState();
-}
-
-class _CustomTileDemoAppState extends State<CustomTileDemoApp> {
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MetroPageScaffold(
-      //backgroundColor: Colors.blueGrey,
-      header: const MetroPageHeader(
-        title: Text('FLUMETRO'),
-        singlePivotHeader: Text('about'),
-      ),
-      body: Builder(
-        // 使用 Builder 来获取正确的 context
-        builder: (scaffoldContext) {
-          return const Column(
-            children: <Widget>[
-              SizedBox(height: 20),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 19.0),
-                  child: SingleChildScrollView(
-                    child: Column(
-                        mainAxisAlignment: MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '''hello world''',
-                            style: TextStyle(fontSize: 20),
-                          ),
-                        ]),
+    final m = StartTileMetrics.of(context);
+    final columns = m.wide ? 4 : 2;
+    return Column(
+      children: [
+        for (var row = 0; row < 2; row++)
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var col = 0; col < columns; col++)
+                  Expanded(
+                    child: Image(
+                      image:
+                          _photos[(start + row * columns + col) %
+                              _photos.length],
+                      fit: BoxFit.cover,
+                    ),
                   ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ExamplePage extends StatelessWidget {
+  const _ExamplePage({
+    required this.example,
+    required this.app,
+    required this.options,
+  });
+  final TileExample example;
+  final App app;
+  final ValueNotifier<({int count, FlipStyle style})> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final columns =
+        SimulatorSettingsScope.maybeOf(context)?.settings.startMenuColumns ?? 4;
+    final classic =
+        MetroSystemThemeData.of(context).version == MetroDesignVersion.wp7;
+    const gap = SizedBox(height: 16 * uixScale);
+    return MetroPageScaffold(
+      header: MetroPageHeader(
+        title: const Text('LIVE TILES'),
+        singlePivotHeader: Text(example.name),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24 * uixScale),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  flex: 2,
+                  child: app.buildTile(TileSize.medium, columns),
                 ),
+                if (!classic) ...[
+                  const SizedBox(width: 12 * uixScale),
+                  Flexible(child: app.buildTile(TileSize.small, columns)),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12 * uixScale),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: app.buildTile(TileSize.wide, columns),
+            ),
+            gap,
+            Text(example.description),
+            ValueListenableBuilder(
+              valueListenable: options,
+              builder: (context, value, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (example.hasCount) ...[
+                    gap,
+                    const Text('count'),
+                    ListPicker<int>(
+                      title: 'count',
+                      value: value.count,
+                      items: const [0, 1, 2, 3, 9, 10, 12, 99, 100, 999],
+                      itemLabel: (i) => '$i',
+                      onChanged: (count) =>
+                          options.value = (count: count, style: value.style),
+                    ),
+                  ],
+                  if (example.flips) ...[
+                    gap,
+                    const Text('flip style'),
+                    ListPicker<FlipStyle>(
+                      title: 'flip style',
+                      items: FlipStyle.values,
+                      value: value.style,
+                      itemLabel: (style) => style.name,
+                      onChanged: (style) =>
+                          options.value = (count: value.count, style: style),
+                    ),
+                  ],
+                ],
               ),
-            ],
-          );
-        },
+            ),
+            gap,
+            Text(
+              'In All apps, press and hold ${app.name}, then choose “pin to start”.',
+            ),
+          ],
+        ),
       ),
     );
   }

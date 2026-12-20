@@ -9,32 +9,16 @@ class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
 
   static void register() {
-    AppRegistry().register(App(
-      id: 'com.canplayer.about',
-      name: 'About',
-      //themeColor: Colors.purple,
-      icon: const Icon(Icons.info, color: Colors.white),
-      page: const AboutPage(),
-      smallTile: const LiveTile(
-        size: LiveTileSize.small,
-        flipStyle: FlipStyle.elastic,
-        children: [
-          MetroAppTile(
-            icon: Icon(Icons.info, color: Colors.white, size: 32),
-          ),
-        ],
+    AppRegistry().register(
+      App(
+        id: 'com.canplayer.about',
+        name: 'About',
+        //themeColor: Colors.purple,
+        icon: const Icon(Icons.info, color: Colors.white),
+        page: const AboutPage(),
+        tile: const LiveTile.iconic(title: 'about', icon: Icon(Icons.info)),
       ),
-      mediumTile: const LiveTile(
-        size: LiveTileSize.medium,
-        flipStyle: FlipStyle.elastic,
-        name: Text('about'),
-        children: [
-          MetroAppTile(
-            icon: Icon(Icons.info, color: Colors.white, size: 70),
-          ),
-        ],
-      ),
-    ));
+    );
   }
 
   @override
@@ -66,31 +50,32 @@ class _AboutPageState extends State<AboutPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 19.0),
                   child: SingleChildScrollView(
                     child: Column(
-                        mainAxisAlignment: MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '''I’m truly proud to announce the release of this project.
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '''I’m truly proud to announce the release of this project.
 Thanks to Flutter’s efficient and delightful development experience, this classic Windows Phone design language has been brought back to life.
 I hope you enjoy this project and consider using it in your own applications.
 As an amateur developer, I know my code may still have plenty of room for improvement.
 If you like this project, I warmly welcome your contributions to make it even better.
                             
 And hey — if you’d like to show your support, I wouldn’t say no to a cup of coffee. XD''',
-                            style: TextStyle(fontSize: 20),
+                          style: TextStyle(fontSize: 20),
+                        ),
+                        const SizedBox(height: 32),
+                        SvgPicture.asset(
+                          height: 50,
+                          width: 50,
+                          'images/icons/canplayer_logo.svg',
+                          colorFilter: const ColorFilter.mode(
+                            Colors.white,
+                            BlendMode.srcIn,
                           ),
-                          const SizedBox(height: 32),
-                          SvgPicture.asset(
-                            height: 50,
-                            width: 50,
-                            'images/icons/canplayer_logo.svg',
-                            colorFilter: const ColorFilter.mode(
-                              Colors.white,
-                              BlendMode.srcIn,
-                            ),
-                          ),
-                          const SizedBox(height: 32),
-                        ]),
+                        ),
+                        const SizedBox(height: 32),
+                      ],
+                    ),
                   ),
                 ),
               ),

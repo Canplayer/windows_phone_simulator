@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:metro_ui/app.dart';
-import 'package:metro_ui/metro_theme_extensions.dart';
+import 'package:windows_phone_simulator/apps/livetiledemo/livephotodemo.dart';
+import 'package:windows_phone_simulator/apps/settings/settings_page.dart';
+import 'package:windows_phone_simulator/simulator_settings.dart';
 import 'package:windows_phone_simulator/apps/about/about.dart';
 import 'package:windows_phone_simulator/apps/livebadgechanger/livebadgechanger.dart';
 import 'package:windows_phone_simulator/apps/customtiledemo/customtiledemo.dart';
@@ -20,29 +22,42 @@ void main() {
   AboutPage.register();
   PhoneApp.register();
   ThemeDemoPage.register();
+  SettingsPage.register();
   CustomTileDemoApp.register();
   LiveBadgeChangerDemoApp.register();
   SwipePageDemoApp.register();
   MessagingApp.register();
   PanoramaPage.register();
+  TileExample.registerAll();
   runApp(const MyApp());
 }
 
-class MyApp extends StatelessWidget {
-  
-  const MyApp({super.key});
+class MyApp extends StatefulWidget {
+  const MyApp({super.key, this.startMenuColumns = 4});
 
-  // This widget is the root of your application.
+  final int startMenuColumns;
+
   @override
-  Widget build(BuildContext context) {
-    return const MetroApp(
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  late SimulatorSettings _settings = SimulatorSettings(
+    columns: widget.startMenuColumns,
+  );
+
+  @override
+  Widget build(BuildContext context) => SimulatorSettingsScope(
+    settings: _settings,
+    onChanged: (settings) => setState(() => _settings = settings),
+    child: MetroApp(
       title: 'Flutter Demo',
-      metroColor: Color.fromARGB(255, 229, 20, 0),
-      useWVGAMode: true,
-      //themeMode: MetroThemeMode.light,
-      version: MetroDesignVersion.wp81,
-      //scrollBehavior: MetroScrollBehavior(),
-      home: Splashscreen(),
-    );
-  }
+      metroColor: _settings.accent,
+      themeMode: _settings.effectiveThemeMode,
+      highContrast: _settings.effectiveHighContrast,
+      useWVGAMode: _settings.useWVGAMode,
+      version: _settings.version,
+      home: Splashscreen(startMenuColumns: widget.startMenuColumns),
+    ),
+  );
 }

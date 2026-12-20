@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart'
+    show LongPressGestureRecognizer, DragStartBehavior;
 import 'package:flutter/rendering.dart';
 import 'package:metro_ui/animations.dart';
+import 'package:metro_ui/metro_theme_extensions.dart';
 import 'package:metro_ui/uix_metrics.dart';
 import 'package:metro_ui/uix_typography.dart';
 import 'package:metro_ui/widgets/tile.dart';
@@ -12,11 +16,17 @@ import 'package:metro_ui/widgets/uix_text.dart';
 
 import 'start_menu_motion.dart';
 
+part 'live_tile.dart';
+part 'tile_indicator.dart';
+part 'tile_faces.dart';
+part 'live_tile_templates.dart';
+part 'start_menu_grid.dart';
+part 'start_menu_wp7.dart';
+part 'wp7_reorder.dart';
+
 const startAssets = 'images/wp8_start';
 const _gridCell = 99 * uixScale;
 const _gridGap = 12 * uixScale;
-const _gridWidth =
-    StartMenu.columns * _gridCell + (StartMenu.columns - 1) * _gridGap;
 const _gridTop = 95 * uixScale;
 const _adornerExtent = 45 * uixScale;
 const _gridScaleInEdit = .9;
@@ -37,10 +47,8 @@ class App {
   final Widget icon; // 用于应用列表(App List)的图标
   final Widget page; // 点击磁贴后跳转的页面组件
 
-  // --- 磁贴视觉层：将磁贴设计交给 App 自身决定 ---
-  final Widget smallTile; // 1x1 磁贴组件 (必须)
-  final Widget mediumTile; // 2x2 磁贴组件 (必须)
-  final Widget? wideTile; // 4x2 磁贴组件 (可选)
+  final Widget tile;
+  final bool supportsWide;
 
   final Color? themeColor; // 应用主题色 (用于磁贴背景底色等)
 
@@ -49,24 +57,17 @@ class App {
     required this.name,
     required this.icon,
     required this.page,
-    required this.smallTile,
-    required this.mediumTile,
-    this.wideTile, // 宽磁贴可选
+    required this.tile,
+    this.supportsWide = false,
     this.themeColor,
   });
 
-  // 提供一个便捷方法：根据尺寸获取对应的磁贴 UI
-  Widget getTileWidget(TileSize size) {
-    switch (size) {
-      case TileSize.small:
-        return smallTile;
-      case TileSize.medium:
-        return mediumTile;
-      case TileSize.wide:
-        // 如果请求宽磁贴但该 App 没有提供，就降级返回中等尺寸（或者给个警告）
-        return wideTile ?? mediumTile;
-    }
-  }
+  Widget buildTile(TileSize size, int columns) => _TileScope(
+    size: size,
+    columns: columns,
+    background: themeColor,
+    child: tile,
+  );
 }
 
 //磁贴实例
@@ -122,30 +123,29 @@ class TileModel {
         return 2;
     }
   }
-
-  // AABB 碰撞检测保持不变
-  bool overlaps(TileModel other) {
-    return gridX < other.gridX + other.widthCells &&
-        gridX + widthCells > other.gridX &&
-        gridY < other.gridY + other.heightCells &&
-        gridY + heightCells > other.gridY;
-  }
 }
 
 class StartMenu extends StatefulWidget {
   final List<TileModel> initialTiles;
-  static const columns = 4;
+
+  /// Number of small cells across. A wide tile spans four cells.
+  final int columns;
+  final GlobalKey? cameraViewport;
   final VoidCallback? onOpenApps;
+  final VoidCallback? onNavigationHint;
   final ValueChanged<TileModel>? onLaunchApp;
   final ValueChanged<bool>? onEditModeChanged;
 
   const StartMenu({
     super.key,
     required this.initialTiles,
+    this.columns = 4,
+    this.cameraViewport,
     this.onOpenApps,
+    this.onNavigationHint,
     this.onLaunchApp,
     this.onEditModeChanged,
-  });
+  }) : assert(columns >= 4);
 
   @override
   StartMenuState createState() => StartMenuState();
@@ -164,8 +164,29 @@ class StartMenuState extends State<StartMenu>
   StartTileTransition? _transition;
   Map<String, double> _transitionDelays = {};
 
-  double _cellPitch(double gridWidth) =>
-      (math.min(gridWidth, _gridWidth) + _gridGap) / StartMenu.columns;
+  final _wp7Key = GlobalKey<_Wp7StartScreenState>();
+  List<TileModel>? _wp7Tiles;
+  bool get _isWp7 =>
+      MetroSystemThemeData.of(context).version == MetroDesignVersion.wp7;
+  double get _topMargin =>
+      MetroSystemThemeData.of(context).version == MetroDesignVersion.wp81
+      ? 56 * uixScale
+      : _gridTop;
+  int get _columns => math.max(4, widget.columns);
+
+  void _syncWp7Layout(List<TileModel> value) {
+    _wp7Tiles = value;
+    final ids = value.map((t) => t.instanceId).toSet();
+    tiles.removeWhere((t) => !ids.contains(t.instanceId));
+    for (final tile in value) {
+      if (tiles.any((t) => t.instanceId == tile.instanceId)) continue;
+      final added = tile.clone();
+      final spot = _findEmptySpot(tiles, added.widthCells, added.heightCells);
+      added.gridX = spot.dx.toInt();
+      added.gridY = spot.dy.toInt();
+      tiles.add(added);
+    }
+  }
 
   Future<void> startPushNextAnimations(String tileId) =>
       _playTransition(StartTileTransition.forwardOut, clickedId: tileId);
@@ -180,28 +201,51 @@ class StartMenuState extends State<StartMenu>
     StartTileTransition transition, {
     String? clickedId,
   }) async {
+    if (_isWp7) {
+      await _wp7Key.currentState?.playTransition(
+        transition,
+        clickedId: clickedId,
+      );
+      return;
+    }
     final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !_scrollController.hasClients) return;
+    final version = MetroSystemThemeData.of(context).version;
+    transition = transition.forVersion(version);
+    final hintEnd =
+        widget.onOpenApps != null && version != MetroDesignVersion.wp7
+        ? transition.appListHintDurationMs
+        : 0;
     final scroll = _scrollController.position;
     final viewport = scroll.viewportDimension;
-    final pitch = _cellPitch(box.size.width - 2 * _adornerExtent);
+    final geometry = StartGridGeometry.forViewport(
+      _columns,
+      box.size.width - 2 * _adornerExtent,
+    );
+    if (geometry.cellSize <= 0) return;
+    final pitch = geometry.pitch;
     final delays = <String, double>{};
     for (final tile in tiles) {
-      final top = _gridTop + tile.gridY * pitch - scroll.pixels;
-      final bottom = top + tile.heightCells * pitch - _gridGap;
+      final top = _topMargin + tile.gridY * pitch - scroll.pixels;
+      final bottom = top + tile.heightCells * pitch - geometry.spacing;
       if (tile.instanceId != clickedId && (bottom <= 0 || top >= viewport)) {
         continue;
       }
       delays[tile.instanceId] = transition.delayFor(
         column: tile.gridX,
-        columns: StartMenu.columns,
+        columns: _columns,
         topInViewport: top,
         viewportHeight: viewport,
+        cellSize: geometry.cellSize,
+        cellSpacing: geometry.spacing,
         clicked: tile.instanceId == clickedId,
       );
     }
-    if (delays.isEmpty) return;
-    final endMs = delays.values.reduce(math.max) + transition.durationMs;
+    final tilesEnd = delays.isEmpty
+        ? 0.0
+        : delays.values.reduce(math.max) + transition.durationMs;
+    final endMs = math.max(tilesEnd, hintEnd);
+    if (endMs == 0) return;
     setState(() {
       _transition = transition;
       _transitionDelays = delays;
@@ -225,13 +269,45 @@ class StartMenuState extends State<StartMenu>
     _transitionController = AnimationController(vsync: this);
     _scrollController.addListener(_followHoverScroll);
     tiles = widget.initialTiles.map((tile) => tile.clone()).toList();
+    _reflowColumns();
+  }
+
+  @override
+  void didUpdateWidget(covariant StartMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.columns == widget.columns) return;
+    if (draggingTileId != null) _abandonDrag();
+    _transitionController.stop();
+    _transition = null;
+    _reflowColumns();
+  }
+
+  void _reflowColumns() {
+    final retained = <TileModel>[];
+    final displaced = <TileModel>[];
+    for (final tile in tiles) {
+      if (tile.gridX >= 0 && tile.gridX + tile.widthCells <= _columns) {
+        retained.add(tile);
+      } else {
+        displaced.add(tile);
+      }
+    }
+    for (final tile in displaced) {
+      final position = _findEmptySpot(
+        retained,
+        tile.widthCells,
+        tile.heightCells,
+      );
+      tile.gridX = position.dx.toInt();
+      tile.gridY = position.dy.toInt();
+      retained.add(tile);
+    }
   }
 
   /// 自动寻找能够容纳指定宽高的空余网格坐标
   /// 逻辑：从“试图与最底部边缘平齐”的 Y 坐标开始尝试。
   /// 如果该行没有任何一列能放下，则一行一行（y++）向下移动，直到找到空位。
   Offset _findEmptySpot(List<TileModel> currentTiles, int width, int height) {
-    int cols = StartMenu.columns; // 桌面总列数
     int maxGridY = 0;
     for (var tile in currentTiles) {
       if (tile.gridY + tile.heightCells > maxGridY) {
@@ -242,7 +318,7 @@ class StartMenuState extends State<StartMenu>
     int y = math.max(0, maxGridY - height);
 
     while (true) {
-      for (int x = 0; x <= cols - width; x++) {
+      for (int x = 0; x <= _columns - width; x++) {
         bool isOverlapping = false;
         for (var tile in currentTiles) {
           if (x < tile.gridX + tile.widthCells &&
@@ -265,6 +341,10 @@ class StartMenuState extends State<StartMenu>
   bool isPinned(App app) => tiles.any((tile) => tile.app.id == app.id);
 
   void pinApp(App app) {
+    if (_isWp7) {
+      _wp7Key.currentState?.pinApp(app);
+      return;
+    }
     if (isPinned(app)) return;
     int newWidthCells = 2; // 默认中磁贴
     int newHeightCells = 2;
@@ -313,18 +393,20 @@ class StartMenuState extends State<StartMenu>
 
   // --- 引擎状态 ---
   List<TileModel>? originalItems;
-  List<TileModel>? _baseLayoutSnapshot;
   Timer? hoverTimer;
   int lastHoverX = -1;
   int lastHoverY = -1;
 
   void exitEditMode() {
+    if (_isWp7) {
+      _wp7Key.currentState?.exitEditMode();
+      return;
+    }
     if (isEditMode && _removingTileId == null) {
       setState(() {
         if (draggingTileId != null) _abandonDrag();
         isEditMode = false;
         selectedTileId = null;
-        _baseLayoutSnapshot = null;
       });
       if (widget.onEditModeChanged != null) {
         widget.onEditModeChanged!(false);
@@ -339,7 +421,6 @@ class StartMenuState extends State<StartMenu>
       tiles.removeWhere((tile) => tile.instanceId == id);
       selectedTileId = null;
       if (tiles.isNotEmpty) _finalizeLayout();
-      _baseLayoutSnapshot = tiles.map((tile) => tile.clone()).toList();
     });
     if (tiles.isEmpty) exitEditMode();
   }
@@ -353,11 +434,16 @@ class StartMenuState extends State<StartMenu>
       );
       if (index < 0) return;
       final tile = tiles[index];
-      final pitch = _cellPitch(box.size.width - 2 * _adornerExtent);
+      final geometry = StartGridGeometry.forViewport(
+        _columns,
+        box.size.width - 2 * _adornerExtent,
+      );
+      final pitch = geometry.pitch;
       final position = _scrollController.position;
       final controls = selectedTileId == tile.instanceId ? 45 * uixScale : 0.0;
-      final top = _gridTop + tile.gridY * pitch - controls;
-      final bottom = top + tile.heightCells * pitch - _gridGap + 2 * controls;
+      final top = _topMargin + tile.gridY * pitch - controls;
+      final bottom =
+          top + tile.heightCells * pitch - geometry.spacing + 2 * controls;
       final offset = position.pixels;
       final viewport = position.viewportDimension;
       final target = top < offset
@@ -379,217 +465,22 @@ class StartMenuState extends State<StartMenu>
     });
   }
 
-  /// 碰撞推挤计算（纯计算，不调 setState）
-  ///
-  /// 返回推挤后的新布局列表，若无需推挤则返回 `null`。
   List<TileModel>? _computePreview(int targetX, int targetY) {
-    if (originalItems == null || draggingTileId == null) return null;
+    final committed = originalItems;
+    final dragged = _draggedTile;
+    if (committed == null || dragged == null) return null;
 
-    Offset? currentPixelOffset;
-    try {
-      currentPixelOffset = tiles
-          .firstWhere((e) => e.instanceId == draggingTileId)
-          .dragPixelOffset;
-    } catch (e) {
-      return null;
-    }
-
-    List<TileModel> nextLayout = originalItems!.map((e) => e.clone()).toList();
-    TileModel targetItem = nextLayout.firstWhere(
-      (e) => e.instanceId == draggingTileId,
+    final preview = committed.map((tile) => tile.clone()).toList();
+    final active = preview.firstWhere(
+      (tile) => tile.instanceId == dragged.instanceId,
     );
-
-    targetItem.gridX = targetX;
-    targetItem.gridY = targetY;
-    targetItem.dragPixelOffset = currentPixelOffset;
-
-    List<TileModel> directCollisions = nextLayout
-        .where(
-          (item) =>
-              item.instanceId != targetItem.instanceId &&
-              item.overlaps(targetItem),
-        )
-        .toList();
-
-    // GridModel's single-obstruction branch prefers a legal horizontal
-    // move over a vertical one. Chained and block moves continue below.
-    if (directCollisions.length == 1) {
-      final obstruction = directCollisions.single;
-      final right = targetItem.gridX + targetItem.widthCells;
-      final left = targetItem.gridX - obstruction.widthCells;
-      final rightDistance = right - obstruction.gridX;
-      final leftDistance = obstruction.gridX - left;
-      final candidates = [
-        if (rightDistance <= leftDistance) ...[
-          right,
-          left,
-        ] else ...[
-          left,
-          right,
-        ],
-      ];
-      for (final x in candidates) {
-        if (x < 0 || x + obstruction.widthCells > StartMenu.columns) continue;
-        if (x == right && obstruction.gridX < targetItem.gridX) continue;
-        final obstructionRight = obstruction.gridX + obstruction.widthCells;
-        if (x == left && obstructionRight > right) continue;
-        final moved = obstruction.clone()..gridX = x;
-        if (nextLayout.any(
-          (tile) => tile != obstruction && tile.overlaps(moved),
-        )) {
-          continue;
-        }
-        obstruction.gridX = x;
-        return nextLayout;
-      }
-    }
-
-    if (directCollisions.isNotEmpty) {
-      bool moved = false;
-      bool canBreakCeiling = false;
-      int ceilingOffsetX = 0;
-      int ceilingOffsetY = 0;
-
-      int groupLeft = directCollisions
-          .map((e) => e.gridX)
-          .reduce((a, b) => a < b ? a : b);
-      int groupRight = directCollisions
-          .map((e) => e.gridX + e.widthCells)
-          .reduce((a, b) => a > b ? a : b);
-      int groupTop = directCollisions
-          .map((e) => e.gridY)
-          .reduce((a, b) => a < b ? a : b);
-      int groupBottom = directCollisions
-          .map((e) => e.gridY + e.heightCells)
-          .reduce((a, b) => a > b ? a : b);
-
-      double groupCenterX = groupLeft + (groupRight - groupLeft) / 2.0;
-      double groupCenterY = groupTop + (groupBottom - groupTop) / 2.0;
-
-      double targetCenterX = targetItem.gridX + targetItem.widthCells / 2.0;
-      double targetCenterY = targetItem.gridY + targetItem.heightCells / 2.0;
-
-      final directions = [
-        const Offset(0, -1),
-        const Offset(-1, 0),
-        const Offset(1, 0),
-        const Offset(0, 1),
-      ];
-
-      for (var dir in directions) {
-        if (dir.dx < 0 && groupCenterX > targetCenterX) continue;
-        if (dir.dx > 0 && groupCenterX < targetCenterX) continue;
-        if (dir.dy < 0 && groupCenterY > targetCenterY) continue;
-        if (dir.dy > 0 && groupCenterY < targetCenterY) continue;
-
-        int offsetX = 0;
-        int offsetY = 0;
-
-        if (dir.dx < 0) {
-          offsetX = targetItem.gridX - groupRight;
-        } else if (dir.dx > 0) {
-          offsetX = (targetItem.gridX + targetItem.widthCells) - groupLeft;
-        } else if (dir.dy < 0) {
-          offsetY = targetItem.gridY - groupBottom;
-        } else if (dir.dy > 0) {
-          offsetY = (targetItem.gridY + targetItem.heightCells) - groupTop;
-        }
-
-        bool isOutOfBoundsX = false;
-        bool isColliding = false;
-        bool isBreakingCeiling = false;
-
-        for (var item in directCollisions) {
-          int nx = item.gridX + offsetX;
-          int ny = item.gridY + offsetY;
-
-          if (nx < 0 || nx + item.widthCells > StartMenu.columns) {
-            isOutOfBoundsX = true;
-            break;
-          }
-
-          TileModel ghost = item.clone();
-          ghost.gridX = nx;
-          ghost.gridY = ny;
-
-          for (var other in nextLayout) {
-            if (other.instanceId == targetItem.instanceId) continue;
-            if (directCollisions.any((e) => e.instanceId == other.instanceId)) {
-              continue;
-            }
-            if (ghost.overlaps(other)) {
-              isColliding = true;
-              break;
-            }
-          }
-          if (isColliding) break;
-          if (ny < 0) isBreakingCeiling = true;
-        }
-
-        if (!isOutOfBoundsX && !isColliding) {
-          if (!isBreakingCeiling) {
-            for (var item in directCollisions) {
-              item.gridX += offsetX;
-              item.gridY += offsetY;
-            }
-            moved = true;
-            break;
-          } else if (dir.dy < 0 && directCollisions.length == 1) {
-            canBreakCeiling = true;
-            ceilingOffsetX = offsetX;
-            ceilingOffsetY = offsetY;
-          }
-        }
-      }
-
-      if (!moved && canBreakCeiling) {
-        for (var item in directCollisions) {
-          item.gridX += ceilingOffsetX;
-          item.gridY += ceilingOffsetY;
-        }
-        moved = true;
-      }
-
-      if (!moved) {
-        var belowRowCollisions = directCollisions
-            .where((e) => e.gridY > targetItem.gridY)
-            .toList();
-        if (belowRowCollisions.isNotEmpty) {
-          int maxShiftDown = 0;
-          for (var item in belowRowCollisions) {
-            int requiredShift =
-                (targetItem.gridY + targetItem.heightCells) - item.gridY;
-            if (requiredShift > maxShiftDown) maxShiftDown = requiredShift;
-          }
-          for (var item in nextLayout) {
-            if (item.instanceId != targetItem.instanceId &&
-                item.gridY > targetItem.gridY) {
-              item.gridY += maxShiftDown;
-            }
-          }
-        }
-
-        var topRowCollisions = directCollisions
-            .where((e) => e.gridY <= targetItem.gridY)
-            .toList();
-        if (topRowCollisions.isNotEmpty) {
-          int maxShiftUp = 0;
-          for (var item in topRowCollisions) {
-            int requiredShift =
-                (item.gridY + item.heightCells) - targetItem.gridY;
-            if (requiredShift > maxShiftUp) maxShiftUp = requiredShift;
-          }
-          for (var item in nextLayout) {
-            if (item.instanceId != targetItem.instanceId &&
-                item.gridY <= targetItem.gridY) {
-              item.gridY -= maxShiftUp;
-            }
-          }
-        }
-      }
-    }
-
-    return nextLayout;
+    _GridDisplacement(
+      preview,
+      active,
+      _columns,
+    ).place(_GridRect(targetX, targetY, active.widthCells, active.heightCells));
+    active.dragPixelOffset = dragged.dragPixelOffset;
+    return preview;
   }
 
   /// 碰撞推挤并刷新 UI（包含 setState）
@@ -657,10 +548,6 @@ class StartMenuState extends State<StartMenu>
       }
       isEditMode = true;
 
-      if (selectedTileId != tile.instanceId) {
-        _baseLayoutSnapshot = tiles.map((e) => e.clone()).toList();
-      }
-
       selectedTileId = tile.instanceId;
       draggingTileId = tile.instanceId;
       initialDragOffset = Offset(left, top);
@@ -680,7 +567,7 @@ class StartMenuState extends State<StartMenu>
     final left = position.floor();
     final threshold = left % tile.widthCells == 0 ? .7 : .4;
     final column = position - left < threshold ? left : left + 1;
-    return column.clamp(0, StartMenu.columns - tile.widthCells);
+    return column.clamp(0, _columns - tile.widthCells);
   }
 
   // GridDrop.uix retains the finger-to-face offset and relays a preview
@@ -865,8 +752,6 @@ class StartMenuState extends State<StartMenu>
         );
         tiles = _computePreview(finalX, finalY) ?? tiles;
         _finalizeLayout();
-
-        _baseLayoutSnapshot = tiles.map((e) => e.clone()).toList();
       } else {
         if (originalItems != null) {
           tiles = originalItems!;
@@ -880,15 +765,43 @@ class StartMenuState extends State<StartMenu>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (_isWp7) {
+      return _Wp7StartScreen(
+        key: _wp7Key,
+        restoredIds: {
+          for (final tile in _wp7Tiles ?? <TileModel>[]) tile.instanceId,
+        },
+        initialTiles: [
+          for (final tile in _wp7Tiles ?? tiles)
+            if (tiles.any((t) => t.instanceId == tile.instanceId)) tile,
+          if (_wp7Tiles != null)
+            for (final tile in tiles)
+              if (!_wp7Tiles!.any((t) => t.instanceId == tile.instanceId)) tile,
+        ],
+        cameraViewport: widget.cameraViewport,
+        onLaunchApp: widget.onLaunchApp,
+        onNavigationHint: widget.onNavigationHint,
+        onChanged: _syncWp7Layout,
+        onEditModeChanged: (value) {
+          isEditMode = value;
+          widget.onEditModeChanged?.call(value);
+        },
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: isEditMode ? exitEditMode : null,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final gridWidth = math.min(_gridWidth, constraints.maxWidth);
+          final geometry = StartGridGeometry.forViewport(
+            _columns,
+            constraints.maxWidth,
+          );
+          final pitch = geometry.pitch;
+          final gap = geometry.spacing;
+          final gridWidth = _columns * pitch - gap;
           final gridLeft =
               (constraints.maxWidth - gridWidth) / 2 + _adornerExtent;
-          final pitch = _cellPitch(gridWidth);
           final rows = tiles.fold(
             0,
             (bottom, tile) => math.max(bottom, tile.gridY + tile.heightCells),
@@ -912,8 +825,8 @@ class StartMenuState extends State<StartMenu>
               child: SizedBox(
                 width: constraints.maxWidth,
                 height:
-                    _gridTop +
-                    (rows == 0 ? 0 : rows * pitch - _gridGap) +
+                    _topMargin +
+                    (rows == 0 ? 0 : rows * pitch - gap) +
                     (widget.onOpenApps == null && !isEditMode
                         ? 0
                         : 50 * uixScale),
@@ -933,26 +846,15 @@ class StartMenuState extends State<StartMenu>
                       children: [
                         for (final tile in tiles)
                           if (tile.instanceId != active)
-                            _buildTile(tile, gridLeft, pitch, context),
+                            _buildTile(tile, gridLeft, geometry, context),
                         for (final tile in tiles)
                           if (tile.instanceId == active)
-                            _buildTile(tile, gridLeft, pitch, context),
+                            _buildTile(tile, gridLeft, geometry, context),
                         if (widget.onOpenApps case final open?)
                           Positioned(
                             right: gridLeft - 11 * uixScale,
                             bottom: 5 * uixScale,
-                            child: AnimatedOpacity(
-                              opacity: isEditMode ? 0 : 1,
-                              duration: _rearrangeDuration,
-                              child: StartImageButton(
-                                label: 'All apps',
-                                onPressed: isEditMode ? null : open,
-                                rest:
-                                    'arrownext_${dark ? 'dark' : 'light'}_rest',
-                                down:
-                                    'arrownext_${dark ? 'dark' : 'light'}_down',
-                              ),
-                            ),
+                            child: _buildAppListHint(dark, open),
                           ),
                       ],
                     ),
@@ -966,12 +868,46 @@ class StartMenuState extends State<StartMenu>
     );
   }
 
+  Widget _buildAppListHint(bool dark, VoidCallback open) {
+    final button = Opacity(
+      opacity: isEditMode ? 0 : 1,
+      child: StartImageButton(
+        label: 'All apps',
+        onPressed: isEditMode ? null : open,
+        rest: 'arrownext_${dark ? 'dark' : 'light'}_rest',
+        down: 'arrownext_${dark ? 'dark' : 'light'}_down',
+      ),
+    );
+    final transition = _transition;
+    if (transition == null ||
+        transition.appListHintDurationMs == 0 ||
+        MetroSystemThemeData.of(context).version == MetroDesignVersion.wp7) {
+      return button;
+    }
+    return AnimatedBuilder(
+      animation: _transitionController,
+      builder: (context, child) {
+        final opacity = transition.appListHintOpacityAt(
+          _transitionController.value *
+              _transitionController.duration!.inMicroseconds /
+              1000,
+        );
+        return IgnorePointer(
+          ignoring: opacity == 0,
+          child: Opacity(opacity: opacity, child: child),
+        );
+      },
+      child: button,
+    );
+  }
+
   Widget _buildTile(
     TileModel tile,
     double gridLeft,
-    double cellSize,
+    StartGridGeometry geometry,
     BuildContext context,
   ) {
+    final cellSize = geometry.pitch;
     final bool isSelected = tile.instanceId == selectedTileId;
     final bool isActuallyDragging =
         (tile.instanceId == draggingTileId) && hasMetDragThreshold;
@@ -990,10 +926,9 @@ class StartMenuState extends State<StartMenu>
     final double top = isActuallyDragging && tile.dragPixelOffset != null
         ? tile.dragPixelOffset!.dy
         : targetTop;
-    final double width = tile.widthCells * cellSize - _gridGap;
-    final double height = tile.heightCells * cellSize - _gridGap;
+    final double width = tile.widthCells * cellSize - geometry.spacing;
+    final double height = tile.heightCells * cellSize - geometry.spacing;
 
-    const double circleSize = 43 * uixScale;
     const double expandOffset = _adornerExtent;
 
     // 提炼浮动状态判断
@@ -1041,7 +976,6 @@ class StartMenuState extends State<StartMenu>
           if (isEditMode && selectedTileId != tile.instanceId) {
             setState(() {
               selectedTileId = tile.instanceId;
-              _baseLayoutSnapshot = tiles.map((e) => e.clone()).toList();
             });
             // 🌟 选中时自动吸附对齐视口
             _ensureTileVisible(tile);
@@ -1113,7 +1047,7 @@ class StartMenuState extends State<StartMenu>
                   onTap: widget.onLaunchApp == null
                       ? null
                       : () => widget.onLaunchApp!(tile),
-                  child: tile.app.getTileWidget(tile.currentSize),
+                  child: tile.app.buildTile(tile.currentSize, _columns),
                 ),
               ),
             ),
@@ -1130,6 +1064,25 @@ class StartMenuState extends State<StartMenu>
       TileSize.wide => 'large',
     };
 
+    // GridDrag.uix anchors the padded image buttons to the right corners.
+    final version = MetroSystemThemeData.of(context).version;
+    final (
+      size,
+      rightOutset,
+      topOutset,
+      bottomOutset,
+      verticalPadding,
+    ) = switch ((version, _columns, tile.currentSize)) {
+      (MetroDesignVersion.wp81, 6, TileSize.small) => (36.0, 24, 30, 30, 2),
+      (MetroDesignVersion.wp81, 6, _) => (36.0, 24, 35, 36, 11),
+      (MetroDesignVersion.wp81, _, _) => (43.0, 31, 44, 44, 11),
+      _ => (43.0, 32, 45, 45, 11),
+    };
+    final buttonPadding = EdgeInsets.symmetric(
+      horizontal: 11 * uixScale,
+      vertical: verticalPadding * uixScale,
+    );
+
     Widget tileContent = Stack(
       clipBehavior: Clip.none,
       children: [
@@ -1145,15 +1098,15 @@ class StartMenuState extends State<StartMenu>
             !isActuallyDragging &&
             _removingTileId == null) ...[
           Positioned(
-            top: 0,
-            right: expandOffset - 32 * uixScale,
-            width: circleSize,
-            height: circleSize,
+            top: expandOffset - topOutset * uixScale,
+            right: expandOffset - rightOutset * uixScale,
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 200),
               opacity: targetOpacity,
               child: StartImageButton(
                 label: 'Unpin',
+                size: size,
+                padding: buttonPadding,
                 rest: 'unpin_${theme}_rest',
                 down: 'unpin_${dark ? 'light' : 'dark'}_rest',
                 onPressed: () =>
@@ -1162,15 +1115,15 @@ class StartMenuState extends State<StartMenu>
             ),
           ),
           Positioned(
-            bottom: 0,
-            right: expandOffset - 32 * uixScale,
-            width: circleSize,
-            height: circleSize,
+            bottom: expandOffset - bottomOutset * uixScale,
+            right: expandOffset - rightOutset * uixScale,
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 200),
               opacity: targetOpacity,
               child: StartImageButton(
                 label: 'Resize',
+                size: size,
+                padding: buttonPadding,
                 rest: 'resize_${resize}_${theme}_rest',
                 down: 'resize_${resize}_${theme}_down',
                 onPressed: () {
@@ -1179,7 +1132,7 @@ class StartMenuState extends State<StartMenu>
                     if (tile.currentSize == TileSize.medium) {
                       nextSize = TileSize.small;
                     } else if (tile.currentSize == TileSize.small) {
-                      if (tile.app.wideTile != null) {
+                      if (tile.app.supportsWide) {
                         nextSize = TileSize.wide;
                       } else {
                         nextSize = TileSize.medium;
@@ -1188,45 +1141,17 @@ class StartMenuState extends State<StartMenu>
                       nextSize = TileSize.medium;
                     }
 
-                    if (_baseLayoutSnapshot != null) {
-                      tiles = _baseLayoutSnapshot!
-                          .map((e) => e.clone())
-                          .toList();
-                    } else {
-                      _baseLayoutSnapshot = tiles
-                          .map((e) => e.clone())
-                          .toList();
-                    }
-
-                    TileModel activeTile = tiles.firstWhere(
+                    final activeTile = tiles.firstWhere(
                       (t) => t.instanceId == tile.instanceId,
                     );
-
-                    activeTile.currentSize = nextSize;
-
-                    activeTile.gridX = activeTile.gridX.clamp(
-                      0,
-                      StartMenu.columns - activeTile.widthCells,
+                    final displacement = _GridDisplacement(
+                      tiles,
+                      activeTile,
+                      _columns,
                     );
-
-                    draggingTileId = activeTile.instanceId;
-                    originalItems = tiles.map((e) => e.clone()).toList();
-
-                    // 使用纯计算版本，避免嵌套 setState
-                    final preview = _computePreview(
-                      activeTile.gridX,
-                      activeTile.gridY,
-                    );
-                    if (preview != null) {
-                      tiles = preview;
-                    }
-
+                    final target = displacement.resizeTarget(nextSize);
+                    displacement.place(target, resizing: true);
                     _finalizeLayout();
-
-                    draggingTileId = null;
-                    originalItems = null;
-
-                    // 🌟 调整大小可能会被挤到屏幕外围，强行追随保持可见
                     _ensureTileVisible(activeTile);
                   });
                 },
@@ -1244,9 +1169,14 @@ class StartMenuState extends State<StartMenu>
         clock: _transitionController,
         transition: transition,
         delay: delay,
-        origin: Offset(
-          expandOffset + width * StartTileTransition.centerPointX,
-          0,
+        cameraViewport: widget.cameraViewport ?? _scrollViewportKey,
+        // Native GridCellPositioner puts X on Content, Y on Root.
+        // Root spans from the grid's left edge through this tile's right edge.
+        rotationBounds: Rect.fromLTWH(
+          expandOffset - left,
+          expandOffset,
+          left + width,
+          math.max(top, 0) + height,
         ),
         child: tileContent,
       );
@@ -1257,7 +1187,7 @@ class StartMenuState extends State<StartMenu>
       duration: Duration(milliseconds: isActuallyDragging ? 0 : 350),
       curve: const UixLog(150),
       left: gridLeft + left - expandOffset,
-      top: _gridTop + top - expandOffset,
+      top: _topMargin + top - expandOffset,
       child: SizedBox(
         width: width + expandOffset * 2,
         height: height + expandOffset * 2,
@@ -1270,393 +1200,6 @@ class StartMenuState extends State<StartMenu>
       ),
     );
   }
-}
-
-//动态磁贴大小预设
-enum LiveTileSize { small, medium, wide }
-
-//动态磁贴翻转方式
-enum FlipStyle { normal, elastic }
-
-//动态磁贴组件
-// 这个组件会在内部自动循环显示提供的子组件列表
-class LiveTile extends StatefulWidget {
-  final List<Widget> children;
-  final LiveTileSize size;
-  final Widget? name;
-  final FlipStyle flipStyle;
-  final bool enableLiveTile;
-
-  const LiveTile({
-    super.key,
-    required this.children,
-    this.name,
-    this.size = LiveTileSize.medium,
-    this.flipStyle = FlipStyle.normal,
-    this.enableLiveTile = true,
-  });
-
-  @override
-  State<LiveTile> createState() => _LiveTileState();
-}
-
-class _LiveTileState extends State<LiveTile>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
-  int _currentIndex = 0;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 2000),
-      vsync: this,
-    );
-
-    _setupAnimation();
-    // 🌟 2. 只有在开启状态且子组件大于 1 个时，才启动翻转定时器
-    if (widget.enableLiveTile && widget.children.length > 1) {
-      _startTimer();
-    }
-  }
-
-  void _setupAnimation() {
-    final curve = widget.flipStyle == FlipStyle.elastic
-        ? Curves.elasticOut
-        : Curves.easeInOut;
-
-    _animation = Tween<double>(
-      begin: 0.0,
-      end: 1.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: curve));
-  }
-
-  void _startTimer() {
-    _timer?.cancel();
-    // 🌟 3. 在定时器内部做双重拦截保护
-    if (!widget.enableLiveTile || widget.children.length <= 1) return;
-    // 生成一个 3.0 到 6.0 之间的随机浮点数
-    final double randomSeconds = 3.0 + math.Random().nextDouble() * 3.0;
-    _timer = Timer(
-      Duration(milliseconds: (randomSeconds * 1000).round()),
-      _flip,
-    );
-  }
-
-  void _flip() async {
-    if (!mounted) return;
-    await _controller.forward();
-    if (!mounted) return;
-    setState(() {
-      _currentIndex = (_currentIndex + 1) % widget.children.length;
-    });
-    _controller.reset();
-    _startTimer();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(LiveTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.flipStyle != widget.flipStyle) {
-      _setupAnimation();
-    }
-
-    // 🌟 核心修复 1：解决改变大小后出现黑屏空档期的问题
-    // 如果磁贴的尺寸或者子页面的数量变了，立刻强制复位到第一页，并重启定时器
-    if (oldWidget.size != widget.size ||
-        oldWidget.children.length != widget.children.length) {
-      _controller.reset();
-      setState(() {
-        _currentIndex = 0; // 强制画面切回第一页
-      });
-      if (widget.enableLiveTile && widget.children.length > 1) {
-        _startTimer();
-      } else {
-        _timer?.cancel();
-      }
-    }
-    // 🌟 4. 处理运行时动态切换开关状态 (比如你在代码里热重载改了 enableLiveTile)
-    else if (oldWidget.enableLiveTile != widget.enableLiveTile) {
-      if (widget.enableLiveTile && widget.children.length > 1) {
-        _startTimer(); // 开启时恢复翻转
-      } else {
-        _timer?.cancel(); // 关闭时停止定时器
-        if (_currentIndex != 0 || _controller.isAnimating) {
-          _controller.reset();
-          setState(() {
-            _currentIndex = 0; // 强制将画面复位到第一个子组件
-          });
-        }
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final name = widget.name;
-    final title = name is Text
-        ? UixText.fromText(name, boundsType: UixTextBounds.tight)
-        : name;
-    double standardWidth;
-    double standardHeight;
-
-    switch (widget.size) {
-      case LiveTileSize.small:
-        standardWidth = _gridCell;
-        standardHeight = _gridCell;
-        break;
-      case LiveTileSize.medium:
-        standardWidth = 2 * _gridCell + _gridGap;
-        standardHeight = standardWidth;
-        break;
-      case LiveTileSize.wide:
-        standardWidth = _gridWidth;
-        standardHeight = 2 * _gridCell + _gridGap;
-        break;
-    }
-
-    // 最外层的 SizedBox 保留。当被放进 StartMenu (AnimatedPositioned) 时，
-    // 它会被父级的紧约束强行拉伸/挤压到网格的真实大小。
-    return SizedBox(
-      width: standardWidth,
-      height: standardHeight,
-      child: AnimatedBuilder(
-        animation: _animation,
-        builder: (context, child) {
-          final double rotationValue = _animation.value * math.pi;
-          final bool showBack = rotationValue > math.pi / 2;
-          final int nextIndex = (_currentIndex + 1) % widget.children.length;
-
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              ...List.generate(widget.children.length, (index) {
-                bool isVisibleFace = false;
-                Matrix4 transform = Matrix4.identity();
-
-                if (index == _currentIndex && !showBack) {
-                  isVisibleFace = true;
-                  transform.rotateX(rotationValue);
-                } else if (index == nextIndex && showBack) {
-                  isVisibleFace = true;
-                  transform.rotateX(rotationValue);
-                  transform.rotateX(math.pi);
-                }
-
-                return Offstage(
-                  offstage: !isVisibleFace,
-                  child: Transform(
-                    transform: transform,
-                    alignment: Alignment.center,
-                    child: Container(
-                      color: Theme.of(context).colorScheme.primary,
-                      child: Stack(
-                        children: [
-                          // 🌟 核心修改点：
-                          // 给 children 包裹一层 FittedBox 和限定大小的 SizedBox
-                          // 这样它们会以为自己画在一个标准尺寸的画布上，然后再等比缩放到真实大小
-                          Positioned.fill(
-                            child: FittedBox(
-                              fit: BoxFit.contain, // 保证绝对不拉伸变形
-                              alignment: Alignment.center,
-                              child: SizedBox(
-                                width: standardWidth,
-                                height: standardHeight,
-                                child: widget.children[index],
-                              ),
-                            ),
-                          ),
-
-                          // 🌟 标题保持原样，置于 FittedBox 外部
-                          // 这样它不会受到等比缩放的影响，字体大小永远是 16，左边距永远是 10
-                          if (title != null &&
-                              widget.size != LiveTileSize.small)
-                            Positioned(
-                              left: 12 * uixScale,
-                              right: 6 * uixScale,
-                              bottom: 11 * uixScale,
-                              child: DefaultTextStyle.merge(
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: uixFontSize(15),
-                                  fontWeight: UixFontWeight.semiBold,
-                                ),
-                                child: title,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-//普通磁贴模板
-class MetroAppTile extends StatefulWidget {
-  final Widget icon;
-  final int? count;
-  final Color? backgroundColor;
-
-  const MetroAppTile({
-    super.key,
-    required this.icon,
-    this.count,
-    this.backgroundColor,
-  });
-
-  @override
-  State<MetroAppTile> createState() => _MetroAppTileState();
-}
-
-class _MetroAppTileState extends State<MetroAppTile>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _numberAnimation;
-  int _fromCount = 0;
-  int _toCount = 0;
-  int _steps = 0;
-
-  int _normalize(int? count) => (count ?? 0).clamp(0, 999);
-
-  @override
-  void initState() {
-    super.initState();
-    _numberAnimation = AnimationController(vsync: this, value: 1);
-    _toCount = _normalize(widget.count);
-  }
-
-  double get _numberTime =>
-      _numberAnimation.value * (_numberAnimation.duration?.inMilliseconds ?? 0);
-
-  int _countAt(double time) {
-    if (_steps == 0) return _toCount;
-    final step = ((time - 450) / 250).floor() + 1;
-    return (_fromCount +
-            (_toCount - _fromCount) * step.clamp(0, _steps) / _steps)
-        .round();
-  }
-
-  @override
-  void didUpdateWidget(covariant MetroAppTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final next = _normalize(widget.count);
-    if (next == _toCount) return;
-    _fromCount = _countAt(_numberTime);
-    _toCount = next;
-    _steps = (_toCount - _fromCount).clamp(0, 4);
-    if (_steps == 0) {
-      _numberAnimation.stop();
-      return;
-    }
-    _numberAnimation.duration = Duration(
-      milliseconds: 450 + (_steps - 1) * 250 + 800,
-    );
-    _numberAnimation.forward(from: 0);
-  }
-
-  (double, double) _numberPose(double elapsedMs) {
-    if (_steps == 0 || elapsedMs < 420) return (0, 1);
-    final lastChange = 450.0 + (_steps - 1) * 250;
-    final nextChange = math.min(
-      lastChange,
-      450.0 + math.max(0, ((elapsedMs - 420) / 250).floor()) * 250,
-    );
-    final t = elapsedMs - nextChange;
-    if (t < 0) {
-      final progress = ((t + 30) / 30).clamp(0.0, 1.0);
-      return (90 * const UixLog(10).transform(progress), 1 - progress);
-    }
-    const curve = UixSCurve(10);
-    if (t < 30) return (-70, t / 30);
-    if (t < 250) return (-70 + 115 * curve.transform((t - 30) / 220), 1);
-    if (t < 500) return (45 - 60 * curve.transform((t - 250) / 250), 1);
-    if (t < 800) return (-15 + 15 * curve.transform((t - 500) / 300), 1);
-    return (0, 1);
-  }
-
-  @override
-  void dispose() {
-    _numberAnimation.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: widget.backgroundColor ?? Theme.of(context).colorScheme.primary,
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final small = constraints.maxWidth <= _gridCell;
-        final iconSize = (small ? 65 : 126) * uixScale;
-        return AnimatedBuilder(
-          animation: _numberAnimation,
-          builder: (context, child) {
-            final count = _countAt(_numberTime);
-            final (degrees, opacity) = _numberPose(_numberTime);
-            return Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: iconSize,
-                        maxHeight: iconSize,
-                      ),
-                      child: child,
-                    ),
-                  ),
-                  if (count > 0) ...[
-                    SizedBox(width: (small ? 8 : 12) * uixScale),
-                    Flexible(
-                      child: Opacity(
-                        opacity: opacity,
-                        child: GlobalPerspective(
-                          enabled: opacity < 1,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.rotationX(
-                              degrees * math.pi / 180,
-                            ),
-                            child: UixText(
-                              '$count',
-                              boundsType: UixTextBounds.tight,
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: uixFontSize(small ? 24 : 48),
-                                fontWeight: UixFontWeight.semiBold,
-                                letterSpacing: (small ? -1 : -1.5) * uixScale,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          },
-          child: widget.icon,
-        );
-      },
-    ),
-  );
 }
 
 /// GridCell.uix attaches these tracks to Content, inside the edit scale.
@@ -1752,20 +1295,14 @@ class _RearrangeIdle extends StatefulWidget {
 
 class _RearrangeIdleState extends State<_RearrangeIdle>
     with SingleTickerProviderStateMixin {
-  static const _paths = [
-    [
-      Offset.zero,
-      Offset(5, -5),
-      Offset(10, 10),
-      Offset(-5, -5),
-      Offset(-10, 5),
-      Offset.zero,
-    ],
-    [Offset.zero, Offset(10, 0), Offset(-10, 0), Offset.zero],
-  ];
-  static const _weights = [
-    [1.0, 1.0, 1.0, 1.0, 1.0],
-    [1.0, 2.0, 1.0],
+  static final _random = math.Random();
+  static const _path = [
+    Offset.zero,
+    Offset(5, -5),
+    Offset(10, 10),
+    Offset(-5, -5),
+    Offset(-10, 5),
+    Offset.zero,
   ];
 
   late final AnimationController _controller;
@@ -1779,25 +1316,22 @@ class _RearrangeIdleState extends State<_RearrangeIdle>
   }
 
   void _start() {
-    final random = math.Random();
-    final track = random.nextInt(_paths.length);
-    final timeScale = 1 + random.nextDouble() * 2;
-    final strength =
-        (.5 + random.nextDouble() / 2) * (random.nextBool() ? 1 : -1);
-    final path = _paths[track];
-    final weights = _weights[track];
+    // Both native Next(0, 1) calls return zero and consume a sample.
+    _random.nextDouble(); // Always selects TokenRearrangeIdle1.
+    final timeScale = 1 + _random.nextDouble() * 2;
+    _random.nextDouble(); // Always selects the negative magnitude range.
+    final magnitude = -1 + _random.nextDouble() * .5;
     _controller.duration = Duration(
-      milliseconds: (weights.reduce((a, b) => a + b) * 1000 / timeScale)
-          .round(),
+      microseconds: (5 * Duration.microsecondsPerSecond * timeScale).round(),
     );
     _drift = TweenSequence<Offset>([
-      for (var i = 0; i < weights.length; i++)
+      for (var i = 0; i < _path.length - 1; i++)
         TweenSequenceItem(
           tween: Tween<Offset>(
-            begin: path[i] * (strength * uixScale),
-            end: path[i + 1] * (strength * uixScale),
+            begin: _path[i] * (magnitude * uixScale),
+            end: _path[i + 1] * (magnitude * uixScale),
           ).chain(CurveTween(curve: const UixSCurve(10))),
-          weight: weights[i],
+          weight: 1,
         ),
     ]).animate(_controller);
     _controller.repeat();
@@ -1957,6 +1491,7 @@ class StartImageButton extends StatefulWidget {
     required this.down,
     required this.onPressed,
     this.size = 43,
+    this.padding = EdgeInsets.zero,
     this.restColor,
     this.chromaReplacement,
     super.key,
@@ -1964,6 +1499,7 @@ class StartImageButton extends StatefulWidget {
 
   final String label, rest, down;
   final double size;
+  final EdgeInsets padding;
   final Color? restColor, chromaReplacement;
   final VoidCallback? onPressed;
 
@@ -2021,7 +1557,7 @@ class _StartImageButtonState extends State<StartImageButton> {
         onTouch: widget.onPressed == null
             ? null
             : (pressed) => setState(() => _pressed = pressed),
-        child: image,
+        child: Padding(padding: widget.padding, child: image),
       ),
     );
   }

@@ -20,22 +20,9 @@ class ThemeDemoPage extends StatefulWidget {
         name: 'Theme demo',
         icon: const Icon(Icons.palette_outlined, color: Colors.white),
         page: const ThemeDemoPage(),
-        smallTile: const LiveTile(
-          size: LiveTileSize.small,
-          children: [
-            MetroAppTile(
-              icon: Icon(Icons.palette_outlined, color: Colors.white, size: 32),
-            ),
-          ],
-        ),
-        mediumTile: const LiveTile(
-          size: LiveTileSize.medium,
-          name: Text('Theme demo'),
-          children: [
-            MetroAppTile(
-              icon: Icon(Icons.palette_outlined, color: Colors.white, size: 70),
-            ),
-          ],
+        tile: const LiveTile.iconic(
+          title: 'Theme demo',
+          icon: Icon(Icons.palette_outlined),
         ),
       ),
     );

@@ -15,23 +15,14 @@ class PanoramaPage extends StatefulWidget {
         id: 'com.ms.photo',
         name: 'Photo',
         //themeColor: Colors.purple,
-         icon: const Icon(Icons.info, color: Colors.white),
+        icon: const Icon(Icons.info, color: Colors.white),
         page: const PanoramaPage(),
-        smallTile: const LiveTile(
-          size: LiveTileSize.small,
-          flipStyle: FlipStyle.elastic,
-          children: [
-            MetroAppTile(icon: Icon(Icons.info, color: Colors.white, size: 32)),
-          ],
+        tile: const LiveTile.cycle(
+          title: 'Photo',
+          smallBackgroundImage: AssetImage('$startAssets/photos_small.png'),
+          images: [AssetImage('$startAssets/photos.png')],
         ),
-        mediumTile: const LiveTile(
-          size: LiveTileSize.medium,
-          flipStyle: FlipStyle.elastic,
-          name: Text('about'),
-          children: [
-            MetroAppTile(icon: Icon(Icons.info, color: Colors.white, size: 70)),
-          ],
-        ),
+        supportsWide: true,
       ),
     );
   }
@@ -40,7 +31,6 @@ class PanoramaPage extends StatefulWidget {
 
   @override
   State<PanoramaPage> createState() => _PanoramaPageState();
-
 }
 
 class _PanoramaPageState extends State<PanoramaPage> {
