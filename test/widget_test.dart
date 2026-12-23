@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:windows_phone_simulator/app_registry.dart';
@@ -12,11 +13,18 @@ void main() {
     tester,
   ) async {
     addTearDown(AppRegistry().clear);
+    // Photos is pinned and its Cycle animation repeats indefinitely.
+    Future<void> finishTransition() async {
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
     app.main();
     await tester.pump();
     expect(find.byType(Splashscreen), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
+    await finishTransition();
     expect(find.byType(LauncherPage), findsOneWidget);
     expect(
       AppRegistry().apps.singleWhere((app) => app.name == 'Theme demo').page,
@@ -27,18 +35,15 @@ void main() {
         AppRegistry().apps.singleWhere((a) => a.id == 'com.ms.phone').tile,
       ),
     );
-    await tester.pumpAndSettle();
+    await finishTransition();
     expect(find.byType(PhoneApp), findsOneWidget);
     expect(find.text('history'), findsOneWidget);
     final back = find.bySemanticsLabel('Back');
     expect(back, findsOneWidget);
     await tester.tapAt(const Offset(22, 24));
-    await tester.pumpAndSettle();
+    await finishTransition();
     expect(find.byType(PhoneApp), findsNothing);
     expect(find.byType(LauncherPage), findsOneWidget);
-    // Finish the pinned tile's pending demo updates before teardown.
-    for (var i = 0; i < 7; i++) {
-      await tester.pump(const Duration(seconds: 1));
-    }
+    await tester.pumpWidget(const SizedBox());
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 }

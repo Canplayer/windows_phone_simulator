@@ -8,7 +8,7 @@ import 'package:windows_phone_simulator/apps/about/about.dart';
 import 'package:windows_phone_simulator/apps/livebadgechanger/livebadgechanger.dart';
 import 'package:windows_phone_simulator/apps/customtiledemo/customtiledemo.dart';
 import 'package:windows_phone_simulator/apps/messaging/messaging.dart';
-import 'package:windows_phone_simulator/apps/panorama_page.dart';
+import 'package:windows_phone_simulator/apps/photo/photos.dart';
 import 'package:windows_phone_simulator/apps/swipepagedemo/swipepagedemo.dart';
 import 'package:windows_phone_simulator/apps/phone/phone.dart';
 import 'package:windows_phone_simulator/apps/theme_demo/theme_demo.dart';
@@ -29,7 +29,7 @@ void main() {
   LiveBadgeChangerDemoApp.register();
   SwipePageDemoApp.register();
   MessagingApp.register();
-  PanoramaPage.register();
+  PhotosApp.register();
   TileExample.registerAll();
   runApp(const MyApp());
 }

@@ -1,14 +1,14 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_svg/svg.dart';
+import 'package:metro_ui/widgets/wp7_startup_animation.dart';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:metro_ui/metro_page_push.dart';
 import 'package:metro_ui/page.dart';
-import 'package:metro_ui/widgets/progress_bar.dart';
-import 'package:metro_ui/animated_widgets.dart';
-import 'package:metro_ui/animations.dart';
 import 'package:metro_ui/page_scaffold.dart';
 import 'package:windows_phone_simulator/launcher.dart';
 
-/// 艺术化文字展示页面
+/// WP7 ShellFrame!StartupShutdown.uix. The simulator supplies the shell's
+/// ready signal at 2 s, preserving its previous cold-start wait.
 class Splashscreen extends StatefulWidget {
   const Splashscreen({super.key, this.startMenuColumns = 4});
 
@@ -18,202 +18,82 @@ class Splashscreen extends StatefulWidget {
   State<Splashscreen> createState() => _SplashscreenState();
 }
 
-class _SplashscreenState extends State<Splashscreen>
-    with TickerProviderStateMixin {
-  final GlobalKey<MetroPageScaffoldState> _scaffoldKey =
-      GlobalKey<MetroPageScaffoldState>();
-
-  //logo controllers
-  late AnimationController _logoController;
-  late Animation<double> _logoAnimation;
-
-  //text1 controllers
-  late AnimationController _text1Controller;
-  late Animation<double> _text1Animation;
-
-  //text2 controllers
-  late AnimationController _text2Controller;
-  late Animation<double> _text2Animation;
-
+class _SplashscreenState extends State<Splashscreen> {
+  final _scaffoldKey = GlobalKey<MetroPageScaffoldState>();
   @override
-  void initState() {
-    super.initState();
+  Widget build(BuildContext context) => MetroPageScaffold(
+    key: _scaffoldKey,
+    useMaterialSurface: false,
+    backgroundColor: const Color(0xff000000),
+    disableDefaultPushAnimation: true,
+    disableDefaultPushNextAnimation: true,
+    body: Wp7StartupAnimation(
+      onCompleted: () {
+        metroPagePushAndRemoveUntil(
+          context,
+          scaffoldKey: _scaffoldKey,
+          MetroPageRoute<void>(
+            builder: (_) =>
+                LauncherPage(startMenuColumns: widget.startMenuColumns),
+          ),
+        );
+      },
+      layerBuilder: (_, layer, scale) => layer.position(scale),
+    ),
+  );
+}
 
-    _logoController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-    _logoAnimation = Tween<double>(begin: 1, end: 0.0).animate(
-      CurvedAnimation(parent: _logoController, curve: MetroCurves.forwardIn),
-    );
-
-    _text1Controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-    _text1Animation = Tween<double>(begin: 1, end: 0.0).animate(
-      CurvedAnimation(parent: _text1Controller, curve: MetroCurves.forwardIn),
-    );
-
-    _text2Controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-    _text2Animation = Tween<double>(begin: 1, end: 0.0).animate(
-      CurvedAnimation(parent: _text2Controller, curve: MetroCurves.forwardIn),
-    );
-
-    //倒计时2秒后跳转到launcher
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startAnimations();
-      // 在这里延迟跳转
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) {
-          // 确保组件还在树中
-          jumpToLauncher();
-        }
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _logoController.dispose();
-    _text1Controller.dispose();
-    _text2Controller.dispose();
-    super.dispose();
-  }
-
-  void jumpToLauncher() {
-    metroPagePushAndRemoveUntil(
-      context,
-      scaffoldKey: _scaffoldKey,
-      MetroPageRoute(
-        builder: (context) {
-          return LauncherPage(startMenuColumns: widget.startMenuColumns);
-        },
-      ),
-    );
-  }
-
-  void _startAnimations() async {
-    _logoController.forward();
-    _text1Controller.forward();
-    _text2Controller.forward();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MetroPageScaffold(
-      key: _scaffoldKey,
-      body: Center(
-        child: SizedBox(
-          width: 330,
-          height: 128,
-          // color: Colors.grey.shade300,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned(
-                left: 90,
-                top: -15,
-                child: AnimatedBuilder(
-                  animation: _text1Animation,
-                  builder: (context, child) {
-                    return LeftEdgeRotateAnimation(
-                      //-90度
-                      rotation: 3.1416 / 180 * -65 * _text1Animation.value,
-                      child: Transform(
-                        transform: Matrix4.translationValues(
-                          100 * _text1Animation.value,
-                          0,
-                          0,
-                        ),
-                        child: const Text(
-                          'Flumetro',
-                          style: TextStyle(
-                            fontSize: 66,
-                            fontWeight: FontWeight.w400,
-                            letterSpacing: -3.0,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+extension on Wp7StartupLayer {
+  Widget position(double scale) =>
+      // Preserve the original centered 330 × 128 Flumetro composition
+      // at 384 × 640. Only the surrounding track uses WP design units.
+      Positioned(
+        left: (27 + (this == Wp7StartupLayer.jewel ? 0 : 90)) * scale / .8,
+        top:
+            (256 +
+                switch (this) {
+                  Wp7StartupLayer.jewel => 0,
+                  Wp7StartupLayer.title => -15,
+                  Wp7StartupLayer.subtitle => 45,
+                }) *
+            scale /
+            .8,
+        child: _artwork(scale / .8),
+      );
+  Widget _artwork(double factor) {
+    if (this == Wp7StartupLayer.jewel) {
+      return SizedBox.square(
+        dimension: 73.6 * factor,
+        child: ColoredBox(
+          color: const Color(0xffe51400),
+          child: Center(
+            child: SvgPicture.asset(
+              'images/icons/flutter.svg',
+              width: 50 * factor,
+              height: 50 * factor,
+              colorFilter: const ColorFilter.mode(
+                Color(0xffffffff),
+                BlendMode.srcIn,
               ),
-              Positioned(
-                left: 90,
-                top: 45,
-                child: AnimatedBuilder(
-                  animation: _text2Animation,
-                  builder: (context, child) {
-                    return LeftEdgeRotateAnimation(
-                      rotation: 3.1416 / 180 * -180 * _text2Animation.value,
-                      child: Transform(
-                        transform: Matrix4.translationValues(
-                          400 * _text2Animation.value,
-                          0,
-                          0,
-                        ),
-                        child: const SizedBox(
-                          width: 200,
-                          height: 80,
-                          child: Text(
-                            'Phone',
-                            style: TextStyle(
-                              fontSize: 66,
-                              fontWeight: FontWeight.w400,
-                              letterSpacing: -3.0,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              //一个80x80的红色矩形，中间一个icon
-              Positioned(
-                child: AnimatedBuilder(
-                  animation: _logoAnimation,
-                  builder: (context, child) {
-                    return LeftEdgeRotateAnimation(
-                      rotation: 3.1416 / 180 * -20 * _logoAnimation.value,
-                      child: Transform(
-                        transform: Matrix4.translationValues(
-                          60 * _logoAnimation.value,
-                          0,
-                          0,
-                        ),
-                        child: Container(
-                          width: 73.6,
-                          height: 73.6,
-                          color: const Color.fromARGB(255, 229, 20, 0),
-                          child: Center(
-                            child: SvgPicture.asset(
-                              height: 50,
-                              width: 50,
-                              'images/icons/flutter.svg',
-                              colorFilter: const ColorFilter.mode(
-                                Colors.white,
-                                BlendMode.srcIn,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const Positioned(
-                bottom: -50,
-                left: 0,
-                right: 0,
-                child: ProgressBar(background: Colors.transparent),
-              ),
-            ],
+            ),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      width: (this == Wp7StartupLayer.title ? 240 : 200) * factor,
+      child: FittedBox(
+        alignment: Alignment.topLeft,
+        fit: BoxFit.scaleDown,
+        child: Text(
+          this == Wp7StartupLayer.title ? 'Flumetro' : 'Phone',
+          maxLines: 1,
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            color: const Color(0xffffffff),
+            fontSize: 66 * factor,
+            fontWeight: FontWeight.w400,
+            letterSpacing: -3 * factor,
           ),
         ),
       ),

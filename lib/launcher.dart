@@ -70,13 +70,17 @@ class _LauncherPageState extends State<LauncherPage>
 
   late final List<TileModel> _initialTiles = [
     for (final app in AppRegistry().apps)
-      if (app.id == 'com.ms.phone' || app.id == 'com.ms.people')
+      if (app.id == 'com.ms.phone' ||
+          app.id == 'com.ms.people' ||
+          app.id == 'com.ms.photo')
         TileModel(
           instanceId: app.id,
           app: app,
-          currentSize: TileSize.medium,
+          currentSize: app.id == 'com.ms.photo'
+              ? TileSize.wide
+              : TileSize.medium,
           gridX: app.id == 'com.ms.people' ? 2 : 0,
-          gridY: 0,
+          gridY: app.id == 'com.ms.photo' ? 2 : 0,
         ),
   ];
 
